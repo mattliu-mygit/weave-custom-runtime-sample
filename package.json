@@ -1,0 +1,14 @@
+{
+  "name": "weave-custom-runtime-sample",
+  "version": "1.0.0",
+  "private": false,
+  "type": "module",
+  "engines": {"node": ">=20.6.0"},
+  "scripts": {
+    "start": "node --env-file=.env src/server.mjs",
+    "register": "node --env-file=.env scripts/register.mjs",
+    "verify:e2e": "node --env-file=.env scripts/verify-e2e.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {"weave": "0.16.5"}
+}
