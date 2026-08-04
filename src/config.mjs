@@ -60,6 +60,17 @@ function parsePort(env) {
   return port;
 }
 
+function parseDemoMode(env) {
+  const value = env.RUNTIME_DEMO;
+  if (value === undefined) {
+    return null;
+  }
+  if (value === 'trip-planner') {
+    return value;
+  }
+  throw new Error('Invalid environment variable: RUNTIME_DEMO');
+}
+
 export function loadConfig(env) {
   const suppliedEnv = env && typeof env === 'object' ? env : {};
   const wandbApiKey = requiredString(suppliedEnv, 'WANDB_API_KEY');
@@ -88,6 +99,7 @@ export function loadConfig(env) {
       'INFERENCE_MODEL',
       DEFAULT_INFERENCE_MODEL,
     ),
+    demoMode: parseDemoMode(suppliedEnv),
     runtimeId: optionalString(suppliedEnv, 'RUNTIME_ID', DEFAULT_RUNTIME_ID),
     runtimeName: requiredString(suppliedEnv, 'RUNTIME_NAME'),
     runtimeAuthToken: requiredString(suppliedEnv, 'RUNTIME_AUTH_TOKEN'),

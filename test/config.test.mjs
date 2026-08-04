@@ -38,10 +38,27 @@ test('uses documented defaults and only the supplied environment object', () => 
     inferenceProject: 'example-inference-project',
     inferenceBaseUrl: 'https://api.inference.wandb.ai/v1',
     inferenceModel: 'openai/gpt-oss-20b',
+    demoMode: null,
     runtimeId: 'sample-agent',
     runtimeName: 'Example Runtime',
     runtimeAuthToken: 'runtime-auth-token',
   });
+});
+
+test('enables only the explicit trip-planner demo mode', () => {
+  assert.equal(
+    loadConfig({...requiredEnv, RUNTIME_DEMO: 'trip-planner'}).demoMode,
+    'trip-planner',
+  );
+
+  for (const demoMode of ['', 'true', 'trip-planner ']) {
+    assert.throws(
+      () => loadConfig({...requiredEnv, RUNTIME_DEMO: demoMode}),
+      error =>
+        error instanceof Error &&
+        error.message === 'Invalid environment variable: RUNTIME_DEMO',
+    );
+  }
 });
 
 test('accepts a whole-number port and rejects invalid ports', () => {
