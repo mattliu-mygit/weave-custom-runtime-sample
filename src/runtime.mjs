@@ -1,3 +1,5 @@
+import {createTripPlanner} from './trip-planner.mjs';
+
 export const INFERENCE_TIMEOUT_MS = 60_000;
 
 const FORWARDED_REQUEST_FIELDS = [
@@ -43,8 +45,29 @@ export function createRuntime({config, telemetry, fetchImpl = globalThis.fetch})
     throw new TypeError('fetchImpl must be a function');
   }
 
+  const tripPlanner =
+    config.demoMode === 'trip-planner'
+      ? createTripPlanner({
+          config,
+          telemetry,
+          completeInference: async ({messages, signal}) => {
+            const response = await fetchDownstream({
+              config,
+              fetchImpl,
+              request: {model: config.runtimeId, messages},
+              signal,
+              stream: false,
+            });
+            return parseJsonResponse(response);
+          },
+        })
+      : null;
+
   return {
     async complete(request, {conversationId, signal} = {}) {
+      if (tripPlanner !== null) {
+        return tripPlanner.complete(request, {conversationId, signal});
+      }
       return telemetry.runIsolated(async () => {
         const scope = createTelemetryScope(telemetry);
         let failure;
@@ -71,6 +94,10 @@ export function createRuntime({config, telemetry, fetchImpl = globalThis.fetch})
     },
 
     async *stream(request, {conversationId, signal} = {}) {
+      if (tripPlanner !== null) {
+        yield* tripPlanner.stream(request, {conversationId, signal});
+        return;
+      }
       const handoff = createStreamHandoff();
       const producer = telemetry.runIsolated(async () => {
         const scope = createTelemetryScope(telemetry);
