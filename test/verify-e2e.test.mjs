@@ -9,7 +9,7 @@ const config = {
   wandbProject: 'example-entity/example-project',
   runtimeAuthToken: 'runtime-secret',
   runtimeId: 'sample-agent',
-  runtimeName: 'Example Runtime',
+  runtimeName: 'example-runtime',
 };
 
 function completionResponse(conversationId, overrides = {}) {
@@ -33,7 +33,7 @@ function correlatedSpans(conversationId) {
       trace_id: 'runtime-trace',
       parent_span_id: null,
       operation_name: 'invoke_agent',
-      agent_name: 'Example Runtime',
+      agent_name: 'example-runtime',
     },
     {
       conversation_id: conversationId,
@@ -85,7 +85,7 @@ function correlatedSpans(conversationId) {
       trace_id: 'runtime-trace',
       parent_span_id: 'runtime-turn',
       operation_name: 'chat',
-      agent_name: 'Example Runtime',
+      agent_name: 'example-runtime',
       provider_name: 'wandb-inference',
       request_model: 'provider/downstream-model',
       response_id: 'completion-response',
@@ -155,7 +155,7 @@ test('verifies server-generated context and only the runtime-owned trace', async
   assert.deepEqual(requests[0].body, {
     project_id: 'example-entity/example-project',
     inputs: {
-      model: 'custom::Example Runtime::sample-agent',
+      model: 'custom::example-runtime::sample-agent',
       messages: [
         {
           role: 'user',

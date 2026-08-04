@@ -71,6 +71,14 @@ function parseDemoMode(env) {
   throw new Error('Invalid environment variable: RUNTIME_DEMO');
 }
 
+function parseRuntimeName(env) {
+  const value = requiredString(env, 'RUNTIME_NAME');
+  if (!/^[^\s:]*(?::[^\s:]+)*:?$/.test(value)) {
+    throw new Error('Invalid environment variable: RUNTIME_NAME');
+  }
+  return value;
+}
+
 export function loadConfig(env) {
   const suppliedEnv = env && typeof env === 'object' ? env : {};
   const wandbApiKey = requiredString(suppliedEnv, 'WANDB_API_KEY');
@@ -101,7 +109,7 @@ export function loadConfig(env) {
     ),
     demoMode: parseDemoMode(suppliedEnv),
     runtimeId: optionalString(suppliedEnv, 'RUNTIME_ID', DEFAULT_RUNTIME_ID),
-    runtimeName: requiredString(suppliedEnv, 'RUNTIME_NAME'),
+    runtimeName: parseRuntimeName(suppliedEnv),
     runtimeAuthToken: requiredString(suppliedEnv, 'RUNTIME_AUTH_TOKEN'),
   };
 

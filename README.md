@@ -37,7 +37,7 @@ The required settings are:
 | `WANDB_API_KEY` | Authenticates Weave logging, registration, and E2E verification. |
 | `WANDB_PROJECT` | Weave destination in `entity/project` form. |
 | `WANDB_INFERENCE_PROJECT` | Project sent to W&B Inference for model access and billing. |
-| `RUNTIME_NAME` | Stable display and registration name. |
+| `RUNTIME_NAME` | Stable registration name; whitespace is not allowed. |
 | `RUNTIME_AUTH_TOKEN` | Shared secret required in `X-Runtime-Auth`. |
 
 `WANDB_INFERENCE_API_KEY` defaults to `WANDB_API_KEY`. `RUNTIME_ID` defaults to
