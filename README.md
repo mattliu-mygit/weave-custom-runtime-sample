@@ -44,7 +44,8 @@ The required settings are:
 `sample-agent`, `INFERENCE_MODEL` to `openai/gpt-oss-20b`,
 `INFERENCE_BASE_URL` to the public W&B Inference API, and `PORT` to `3000`.
 `PUBLIC_BASE_URL` is required for registration, but not for local tests or
-starting the server.
+starting the server. `RUNTIME_DEMO` is optional and accepts only
+`trip-planner`.
 
 ## Run and expose the endpoint
 
@@ -65,6 +66,26 @@ credentials, a query, or a fragment.
 The health route is intentionally unauthenticated. Completion requests require
 the exact `X-Runtime-Auth` value configured in `.env`.
 
+## Try the instrumented trip planner
+
+By default, the runtime is a minimal pass-through proxy: every request makes
+one W&B Inference call and returns its OpenAI-compatible response. To exercise
+runtime-owned agent, tool, and LLM logging, set:
+
+```dotenv
+RUNTIME_DEMO=trip-planner
+```
+
+The demo makes three real W&B Inference calls and records two deterministic
+local tools. It is intentionally fixed to a Seattle planning workflow so the
+trace is easy to inspect and reproduce; it is not a general-purpose travel
+agent. Try this prompt in the Playground:
+
+```text
+Plan a relaxed Saturday afternoon in Seattle for two friends. Include coffee,
+an indoor backup, dinner, and simple transit.
+```
+
 ## Register and use it
 
 Keep the server reachable, then run:
@@ -83,27 +104,35 @@ custom::<RUNTIME_NAME>::<RUNTIME_ID>
 Open the Playground in the same `WANDB_PROJECT`, select the runtime under
 **Custom Runtimes**, and send a message. The registered headers contain only
 the static `X-Runtime-Auth`; the W&B server supplies
-`X-Weave-Conversation-Id` for each tracked request.
+`X-Weave-Conversation-Id` for each Custom Runtime request.
 
-## Two-sided logging
+## Runtime-owned logging
 
-One Playground request produces two traces, joined by one conversation ID:
+W&B manages the conversation ID, while the Custom Runtime owns the trace:
 
 ```text
-W&B tracked /completions/create
-  └─ ingress chat span             trace A
-       │ X-Weave-Conversation-Id
-       ▼
+W&B /completions/create
+  │ X-Weave-Conversation-Id
+  ▼
 public runtime /v1/chat/completions
-  └─ invoke_agent Turn            trace B
-       └─ chat LLM span           trace B
-
-conversation_id is the same across trace A and trace B; trace_id is not.
+  └─ invoke_agent Turn
+       ├─ chat planning LLM
+       ├─ execute_tool lookup_local_options
+       ├─ invoke_agent researcher
+       │    ├─ execute_tool search_neighborhood_notes
+       │    └─ chat research LLM
+       └─ chat final synthesis LLM
 ```
 
-W&B logs the tracked ingress completion. The runtime separately logs its own
-Turn and downstream LLM span. They remain separate traces because the runtime
-receives conversation context, not the W&B ingress trace context.
+W&B does not create a duplicate completion span for a Custom Runtime request.
+It establishes and returns the conversation ID, propagates that ID to the
+runtime, and lets the runtime record the input, output, reasoning, tool calls,
+and other internal work at the level of detail it chooses. This sample accepts
+assistant `reasoning_content`, forwards it unchanged to the next downstream
+model request, and forwards JSON or streamed reasoning fields back to the
+caller. It deliberately removes reasoning content from recorded span inputs
+and outputs; the trace shows that LLM work occurred without retaining private
+reasoning text.
 
 Direct calls without `X-Weave-Conversation-Id` still work, but the runtime
 generates a new conversation ID for them. That is useful for local testing; it
@@ -117,13 +146,15 @@ After registration and deployment:
 npm run verify:e2e
 ```
 
-The verifier generates one conversation ID and gives the tracked completion
-request and the subsequent span polling up to 60 seconds each. It succeeds only
-when it finds the exact W&B ingress span and a distinct root runtime Turn trace
-with the successful W&B Inference child LLM span for the tracked response. The
-sample's report contains the conversation URL and those three span IDs, never
-credentials. The Weave SDK may also emit its normal project and retry status
-output.
+The verifier omits the conversation ID so the W&B server must establish it,
+then gives the completion request and subsequent span polling up to 60 seconds
+each. Run it with `RUNTIME_DEMO=trip-planner`; it succeeds only when the
+response contains conversation context without W&B span IDs and the same
+conversation contains the complete seven-span hierarchy shown above, with the
+expected parentage, trace ID, model, tools, and final response ID. It also
+rejects the old duplicate root completion span. The report contains the
+conversation URL and the seven runtime-owned span IDs, never credentials. The
+Weave SDK may also emit its normal project and retry status output.
 
 ## Troubleshooting
 
@@ -136,9 +167,9 @@ output.
 - **Playground cannot reach the runtime:** verify the public deployment and
   `/health`, and ensure the platform can reach the HTTPS endpoint.
 - **E2E completion succeeds but polling times out:** confirm the runtime logs
-  to the same `WANDB_PROJECT`. The W&B server must propagate the tracked
-  request's `X-Weave-Conversation-Id`; older server versions without that
-  behavior create separate conversations and cannot pass this verification.
+  to the same `WANDB_PROJECT`. The W&B server must return and propagate the
+  request's `X-Weave-Conversation-Id` without creating its own completion span;
+  older server versions cannot pass this verification.
 
 ## Cleanup
 
@@ -155,8 +186,8 @@ the project's normal retention and deletion controls.
 - Never put API keys or runtime tokens in URLs, logs, commits, images, or issue
   reports. Registration sends `X-Runtime-Auth` to W&B as endpoint
   configuration, so treat access to that configuration as sensitive.
-- Requests and model responses are logged to the configured Weave project.
-  Do not send content that the project is not authorized to retain.
+- The runtime logs requests and model responses to the configured Weave
+  project. Do not send content that the project is not authorized to retain.
 - `X-Weave-Conversation-Id` is correlation metadata, not authorization. The
   server validates it before using it as trace context.
 
