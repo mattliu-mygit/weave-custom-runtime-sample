@@ -480,6 +480,64 @@ test('JSON response forwards a decoded conversation context and preserves the na
   });
 });
 
+test('JSON completion accepts assistant reasoning in multi-turn history', async () => {
+  const harness = createRuntimeHarness();
+  const completion = completionRequest({
+    messages: [
+      {role: 'user', content: 'What is 37 times 14?'},
+      {
+        role: 'assistant',
+        content: '37 times 14 is 518.',
+        reasoning_content: 'Multiply 37 by 10 and by 4, then add.',
+      },
+      {role: 'user', content: 'Now add 2.'},
+    ],
+  });
+
+  await withServer(harness.runtime, async server => {
+    const response = await request(server, {
+      headers: authenticatedHeaders(),
+      body: JSON.stringify(completion),
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(harness.calls.complete[0].request, completion);
+  });
+});
+
+test('JSON response preserves assistant reasoning returned by the runtime', async () => {
+  const harness = createRuntimeHarness({
+    complete: async () => ({
+      id: 'reasoning-response',
+      model: config.runtimeId,
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: 'assistant',
+            content: 'The concise final answer.',
+            reasoning_content: 'private reasoning context',
+          },
+          finish_reason: 'stop',
+        },
+      ],
+    }),
+  });
+
+  await withServer(harness.runtime, async server => {
+    const response = await request(server, {
+      headers: authenticatedHeaders(),
+      body: JSON.stringify(completionRequest()),
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(
+      parseJson(response).choices[0].message.reasoning_content,
+      'private reasoning context',
+    );
+  });
+});
+
 test('conversation header is generated for a direct JSON completion', async () => {
   const harness = createRuntimeHarness();
   await withServer(harness.runtime, async server => {
@@ -549,6 +607,35 @@ test('SSE response frames runtime chunks, terminates with DONE, and does not abo
     assert.equal(harness.calls.stream[0].options.conversationId, 'sse/conversation');
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(signal.aborted, false);
+  });
+});
+
+test('SSE response preserves reasoning deltas returned by the runtime', async () => {
+  const harness = createRuntimeHarness({
+    stream: () =>
+      (async function* () {
+        yield {
+          id: 'reasoning-chunk',
+          model: config.runtimeId,
+          choices: [
+            {
+              index: 0,
+              delta: {reasoning_content: 'private reasoning context'},
+              finish_reason: null,
+            },
+          ],
+        };
+      })(),
+  });
+
+  await withServer(harness.runtime, async server => {
+    const response = await request(server, {
+      headers: authenticatedHeaders(),
+      body: JSON.stringify(completionRequest({stream: true})),
+    });
+
+    assert.equal(response.status, 200);
+    assert.match(response.body, /"reasoning_content":"private reasoning context"/);
   });
 });
 

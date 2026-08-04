@@ -302,10 +302,24 @@ function isValidMessage(message) {
     );
   }
   if (message.role === 'assistant') {
-    if (!hasOnlyFields(message, ['role', 'content', 'name', 'tool_calls'])) {
+    if (
+      !hasOnlyFields(message, [
+        'role',
+        'content',
+        'name',
+        'reasoning_content',
+        'tool_calls',
+      ])
+    ) {
       return false;
     }
     if (message.content !== null && typeof message.content !== 'string') {
+      return false;
+    }
+    if (
+      Object.hasOwn(message, 'reasoning_content') &&
+      typeof message.reasoning_content !== 'string'
+    ) {
       return false;
     }
     if (Object.hasOwn(message, 'tool_calls') && !isValidToolCalls(message.tool_calls)) {

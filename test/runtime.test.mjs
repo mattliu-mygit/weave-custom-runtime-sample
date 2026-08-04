@@ -133,6 +133,39 @@ function createRecordingTelemetry({throwAt} = {}) {
   return {telemetry, events, records, get flushes() { return flushes; }};
 }
 
+function createDemoTelemetry() {
+  function child() {
+    return {
+      startLLM() {
+        return child();
+      },
+      startTool() {
+        return child();
+      },
+      startSubagent() {
+        return child();
+      },
+      record() {},
+      end() {},
+    };
+  }
+
+  return {
+    runIsolated(fn) {
+      return fn();
+    },
+    startConversation() {
+      return {
+        ...child(),
+        startTurn() {
+          return child();
+        },
+      };
+    },
+    async flush() {},
+  };
+}
+
 function createPublicWeaveHarness() {
   const stateStorage = new AsyncLocalStorage();
   const defaultState = emptyState();
@@ -240,6 +273,88 @@ test('JSON completion sends only allowed fields to the fixed downstream destinat
   });
   assert.equal(response.model, 'logical-runtime');
   assert.equal(response.choices[0].message.content, 'Hello.');
+});
+
+test('trip-planner mode runs the natural workflow while default mode stays pass-through', async () => {
+  const responses = [
+    jsonResponse({
+      id: 'plan',
+      model: config.inferenceModel,
+      choices: [{message: {role: 'assistant', content: 'Compact plan.'}, finish_reason: 'stop'}],
+    }),
+    jsonResponse({
+      id: 'research',
+      model: config.inferenceModel,
+      choices: [{message: {role: 'assistant', content: 'Transit works.'}, finish_reason: 'stop'}],
+    }),
+    jsonResponse({
+      id: 'final',
+      model: config.inferenceModel,
+      choices: [{message: {role: 'assistant', content: 'Natural final answer.'}, finish_reason: 'stop'}],
+    }),
+  ];
+  let demoFetches = 0;
+  const demoRuntime = createRuntime({
+    config: {...config, demoMode: 'trip-planner'},
+    telemetry: createDemoTelemetry(),
+    fetchImpl: async () => {
+      demoFetches += 1;
+      return responses.shift();
+    },
+  });
+
+  const demoResult = await demoRuntime.complete(request, {
+    conversationId: 'conversation-demo',
+  });
+
+  assert.equal(demoFetches, 3);
+  assert.equal(demoResult.id, 'final');
+  assert.equal(demoResult.model, config.runtimeId);
+
+  let defaultFetches = 0;
+  const defaultRuntime = createRuntime({
+    config: {...config, demoMode: null},
+    telemetry: createRecordingTelemetry().telemetry,
+    fetchImpl: async () => {
+      defaultFetches += 1;
+      return jsonResponse({choices: []});
+    },
+  });
+  await defaultRuntime.complete(request, {conversationId: 'conversation-default'});
+  assert.equal(defaultFetches, 1);
+});
+
+test('trip-planner mode adapts its final completion to the runtime stream contract', async () => {
+  const responses = [
+    jsonResponse({
+      id: 'plan',
+      choices: [{message: {role: 'assistant', content: 'Compact plan.'}, finish_reason: 'stop'}],
+    }),
+    jsonResponse({
+      id: 'research',
+      choices: [{message: {role: 'assistant', content: 'Transit works.'}, finish_reason: 'stop'}],
+    }),
+    jsonResponse({
+      id: 'final',
+      choices: [{message: {role: 'assistant', content: 'Natural final answer.'}, finish_reason: 'stop'}],
+    }),
+  ];
+  const runtime = createRuntime({
+    config: {...config, demoMode: 'trip-planner'},
+    telemetry: createDemoTelemetry(),
+    fetchImpl: async () => responses.shift(),
+  });
+
+  const chunks = [];
+  for await (const chunk of runtime.stream(request, {
+    conversationId: 'conversation-demo-stream',
+  })) {
+    chunks.push(chunk);
+  }
+
+  assert.equal(chunks.length, 2);
+  assert.equal(chunks[0].choices[0].delta.content, 'Natural final answer.');
+  assert.equal(chunks[1].choices[0].finish_reason, 'stop');
 });
 
 test('JSON completion appends the fixed endpoint path before a configured inference query', async () => {
@@ -601,6 +716,10 @@ test('stream rewrites logical model and records only assistant text with usage',
     'logical-runtime',
     'logical-runtime',
   ]);
+  assert.equal(
+    chunks[2].choices[0].delta.reasoning_content,
+    'must-not-record',
+  );
   assert.deepEqual(recording.records, [
     {
       type: 'llm:record',

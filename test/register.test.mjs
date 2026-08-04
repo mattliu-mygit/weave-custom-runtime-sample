@@ -13,14 +13,14 @@ const config = {
   publicBaseUrl: 'https://runtime.example.test/customer/path',
   runtimeAuthToken: 'runtime-secret',
   runtimeId: 'sample-agent',
-  runtimeName: 'Example Runtime',
+  runtimeName: 'example-runtime',
 };
 
 test('builds the complete desired registration with only static runtime auth', () => {
   const registration = registrationFromConfig(config);
 
   assert.deepEqual(registration, {
-    name: 'Example Runtime',
+    name: 'example-runtime',
     baseUrl: 'https://runtime.example.test/customer/path/v1',
     headers: {'X-Runtime-Auth': 'runtime-secret'},
     runtimeIds: [{id: 'sample-agent', maxTokens: 4096}],
@@ -65,13 +65,13 @@ test('registers once and prints only non-secret registration details', async () 
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0], registrationFromConfig(config));
   assert.deepEqual(result, {
-    name: 'Example Runtime',
-    selector: 'custom::Example Runtime::sample-agent',
+    name: 'example-runtime',
+    selector: 'custom::example-runtime::sample-agent',
     baseUrl: 'https://runtime.example.test/customer/path/v1',
   });
   assert.deepEqual(lines, [
-    'Registered runtime: Example Runtime',
-    'Selector: custom::Example Runtime::sample-agent',
+    'Registered runtime: example-runtime',
+    'Selector: custom::example-runtime::sample-agent',
     'Base URL: https://runtime.example.test/customer/path/v1',
   ]);
   assert.doesNotMatch(lines.join('\n'), /wandb-secret|runtime-secret/);

@@ -8,7 +8,7 @@ const requiredEnv = {
   WANDB_PROJECT: 'example-entity/example-project',
   WANDB_INFERENCE_PROJECT: 'example-inference-project',
   RUNTIME_AUTH_TOKEN: 'runtime-auth-token',
-  RUNTIME_NAME: 'Example Runtime',
+  RUNTIME_NAME: 'example-runtime',
 };
 
 test('requires the public runtime configuration without echoing supplied values', () => {
@@ -38,10 +38,38 @@ test('uses documented defaults and only the supplied environment object', () => 
     inferenceProject: 'example-inference-project',
     inferenceBaseUrl: 'https://api.inference.wandb.ai/v1',
     inferenceModel: 'openai/gpt-oss-20b',
+    demoMode: null,
     runtimeId: 'sample-agent',
-    runtimeName: 'Example Runtime',
+    runtimeName: 'example-runtime',
     runtimeAuthToken: 'runtime-auth-token',
   });
+});
+
+test('enables only the explicit trip-planner demo mode', () => {
+  assert.equal(
+    loadConfig({...requiredEnv, RUNTIME_DEMO: 'trip-planner'}).demoMode,
+    'trip-planner',
+  );
+
+  for (const demoMode of ['', 'true', 'trip-planner ']) {
+    assert.throws(
+      () => loadConfig({...requiredEnv, RUNTIME_DEMO: demoMode}),
+      error =>
+        error instanceof Error &&
+        error.message === 'Invalid environment variable: RUNTIME_DEMO',
+    );
+  }
+});
+
+test('rejects runtime names that the registration API cannot address', () => {
+  for (const runtimeName of ['Example Runtime', 'runtime\tname', 'runtime\nname']) {
+    assert.throws(
+      () => loadConfig({...requiredEnv, RUNTIME_NAME: runtimeName}),
+      error =>
+        error instanceof Error &&
+        error.message === 'Invalid environment variable: RUNTIME_NAME',
+    );
+  }
 });
 
 test('accepts a whole-number port and rejects invalid ports', () => {

@@ -9,14 +9,12 @@ const config = {
   wandbProject: 'example-entity/example-project',
   runtimeAuthToken: 'runtime-secret',
   runtimeId: 'sample-agent',
-  runtimeName: 'Example Runtime',
+  runtimeName: 'example-runtime',
 };
 
 function completionResponse(conversationId, overrides = {}) {
   return {
     conversation_id: conversationId,
-    span_id: 'ingress-span',
-    trace_id: 'ingress-trace',
     response: {
       id: 'completion-response',
       choices: [
@@ -31,18 +29,55 @@ function correlatedSpans(conversationId) {
   return [
     {
       conversation_id: conversationId,
-      span_id: 'ingress-span',
-      trace_id: 'ingress-trace',
-      operation_name: 'chat',
-      agent_name: 'Weave Chat Playground',
-    },
-    {
-      conversation_id: conversationId,
       span_id: 'runtime-turn',
       trace_id: 'runtime-trace',
       parent_span_id: null,
       operation_name: 'invoke_agent',
-      agent_name: 'Example Runtime',
+      agent_name: 'example-runtime',
+    },
+    {
+      conversation_id: conversationId,
+      span_id: 'planning-llm',
+      trace_id: 'runtime-trace',
+      parent_span_id: 'runtime-turn',
+      operation_name: 'chat',
+      provider_name: 'wandb-inference',
+      request_model: 'provider/downstream-model',
+      response_id: 'planning-response',
+    },
+    {
+      conversation_id: conversationId,
+      span_id: 'local-tool',
+      trace_id: 'runtime-trace',
+      parent_span_id: 'runtime-turn',
+      operation_name: 'execute_tool',
+      tool_name: 'lookup_local_options',
+    },
+    {
+      conversation_id: conversationId,
+      span_id: 'researcher',
+      trace_id: 'runtime-trace',
+      parent_span_id: 'runtime-turn',
+      operation_name: 'invoke_agent',
+      agent_name: 'researcher',
+    },
+    {
+      conversation_id: conversationId,
+      span_id: 'research-tool',
+      trace_id: 'runtime-trace',
+      parent_span_id: 'researcher',
+      operation_name: 'execute_tool',
+      tool_name: 'search_neighborhood_notes',
+    },
+    {
+      conversation_id: conversationId,
+      span_id: 'research-llm',
+      trace_id: 'runtime-trace',
+      parent_span_id: 'researcher',
+      operation_name: 'chat',
+      provider_name: 'wandb-inference',
+      request_model: 'provider/downstream-model',
+      response_id: 'research-response',
     },
     {
       conversation_id: conversationId,
@@ -50,7 +85,7 @@ function correlatedSpans(conversationId) {
       trace_id: 'runtime-trace',
       parent_span_id: 'runtime-turn',
       operation_name: 'chat',
-      agent_name: 'Example Runtime',
+      agent_name: 'example-runtime',
       provider_name: 'wandb-inference',
       request_model: 'provider/downstream-model',
       response_id: 'completion-response',
@@ -58,7 +93,16 @@ function correlatedSpans(conversationId) {
   ];
 }
 
-test('verifies one tracked completion and its separate correlated runtime trace', async () => {
+function completionFetch(conversationId = 'server-generated-conversation') {
+  return async (_url, options) => {
+    assert.equal(JSON.parse(options.body).conversation_id, undefined);
+    return new Response(JSON.stringify(completionResponse(conversationId)), {
+      status: 200,
+    });
+  };
+}
+
+test('verifies server-generated context and only the runtime-owned trace', async () => {
   const requests = [];
   const spanQueries = [];
   const lines = [];
@@ -69,7 +113,8 @@ test('verifies one tracked completion and its separate correlated runtime trace'
     config,
     fetchImpl: async (url, options) => {
       const body = JSON.parse(options.body);
-      conversationId = body.conversation_id;
+      assert.equal(body.conversation_id, undefined);
+      conversationId = 'server-generated-conversation';
       requests.push({url, options, body});
       return new Response(JSON.stringify(completionResponse(conversationId)), {
         status: 200,
@@ -96,7 +141,6 @@ test('verifies one tracked completion and its separate correlated runtime trace'
     log: line => lines.push(line),
   });
 
-  assert.match(conversationId, /^[0-9a-f]{8}-[0-9a-f-]{27}$/i);
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, 'https://trace.wandb.ai/completions/create');
   assert.equal(requests[0].options.method, 'POST');
@@ -111,16 +155,16 @@ test('verifies one tracked completion and its separate correlated runtime trace'
   assert.deepEqual(requests[0].body, {
     project_id: 'example-entity/example-project',
     inputs: {
-      model: 'custom::Example Runtime::sample-agent',
+      model: 'custom::example-runtime::sample-agent',
       messages: [
         {
           role: 'user',
-          content: 'Reply with a short confirmation that the custom runtime is working.',
+          content:
+            'Plan a relaxed Saturday afternoon in Seattle for two friends. Include coffee, an indoor backup, dinner, and simple transit.',
         },
       ],
     },
     track_llm_call: true,
-    conversation_id: conversationId,
     source: 'custom-runtime-sample-e2e',
   });
   assert.equal(spanQueries.length, 2);
@@ -138,15 +182,23 @@ test('verifies one tracked completion and its separate correlated runtime trace'
   assert.deepEqual(result, {
     conversationUrl:
       `https://wandb.ai/example-entity/example-project/weave/agents/conversations/${conversationId}`,
-    wandbIngressSpanId: 'ingress-span',
     runtimeTurnSpanId: 'runtime-turn',
-    runtimeLlmSpanId: 'runtime-llm',
+    planningLlmSpanId: 'planning-llm',
+    localToolSpanId: 'local-tool',
+    researcherSpanId: 'researcher',
+    researchToolSpanId: 'research-tool',
+    researchLlmSpanId: 'research-llm',
+    finalLlmSpanId: 'runtime-llm',
   });
   assert.deepEqual(lines, [
     `Conversation verified: ${result.conversationUrl}`,
-    'W&B ingress span: ingress-span',
     'Runtime turn span: runtime-turn',
-    'Runtime LLM span: runtime-llm',
+    'Planning LLM span: planning-llm',
+    'Local tool span: local-tool',
+    'Researcher span: researcher',
+    'Research tool span: research-tool',
+    'Research LLM span: research-llm',
+    'Final LLM span: runtime-llm',
   ]);
   assert.doesNotMatch(
     JSON.stringify({result, lines}),
@@ -154,11 +206,12 @@ test('verifies one tracked completion and its separate correlated runtime trace'
   );
 });
 
-test('rejects invalid tracked completion responses without exposing secrets', async () => {
+test('rejects invalid context-only completion responses without exposing secrets', async () => {
   const invalidResponses = [
-    id => completionResponse('different-conversation'),
-    id => completionResponse(id, {span_id: ''}),
-    id => completionResponse(id, {trace_id: ''}),
+    () => completionResponse(''),
+    () => completionResponse('conversation', {weave_call_id: 'unexpected-call'}),
+    () => completionResponse('conversation', {span_id: 'unexpected-span'}),
+    () => completionResponse('conversation', {trace_id: 'unexpected-trace'}),
     id => completionResponse(id, {response: {
       id: '',
       choices: [{message: {role: 'assistant', content: 'Verified response.'}}],
@@ -173,9 +226,8 @@ test('rejects invalid tracked completion responses without exposing secrets', as
     await assert.rejects(
       runVerification({
         config,
-        fetchImpl: async (_url, options) => {
-          const id = JSON.parse(options.body).conversation_id;
-          return new Response(JSON.stringify(makeResponse(id)), {status: 200});
+        fetchImpl: async () => {
+          return new Response(JSON.stringify(makeResponse('conversation')), {status: 200});
         },
         client: {getAgentSpans: assert.fail},
         poll: assert.fail,
@@ -189,11 +241,45 @@ test('rejects invalid tracked completion responses without exposing secrets', as
   }
 });
 
-test('waits until the exact ingress and distinct root runtime Turn and LLM trace appear', async t => {
+test('waits until the complete runtime-owned trip-planner hierarchy appears', async t => {
   const invalidSpanSets = [
     {
-      name: 'missing exact ingress span',
-      change: spans => spans.filter(span => span.span_id !== 'ingress-span'),
+      name: 'missing runtime Turn',
+      change: spans => spans.filter(span => span.span_id !== 'runtime-turn'),
+    },
+    {
+      name: 'missing planning LLM',
+      change: spans => spans.filter(span => span.span_id !== 'planning-llm'),
+    },
+    {
+      name: 'missing local tool',
+      change: spans => spans.filter(span => span.span_id !== 'local-tool'),
+    },
+    {
+      name: 'missing researcher',
+      change: spans => spans.filter(span => span.span_id !== 'researcher'),
+    },
+    {
+      name: 'missing research tool',
+      change: spans => spans.filter(span => span.span_id !== 'research-tool'),
+    },
+    {
+      name: 'missing research LLM',
+      change: spans => spans.filter(span => span.span_id !== 'research-llm'),
+    },
+    {
+      name: 'unexpected W&B ingress span',
+      change: spans => [
+        ...spans,
+        {
+          conversation_id: spans[0].conversation_id,
+          span_id: 'unexpected-ingress',
+          trace_id: 'unexpected-ingress-trace',
+          parent_span_id: null,
+          operation_name: 'chat',
+          response_id: 'completion-response',
+        },
+      ],
     },
     {
       name: 'runtime Turn is not a root',
@@ -236,28 +322,10 @@ test('waits until the exact ingress and distinct root runtime Turn and LLM trace
       ),
     },
     {
-      name: 'runtime trace matches ingress trace',
-      change: spans => spans.map(span =>
-        span.trace_id === 'runtime-trace'
-          ? {...span, trace_id: 'ingress-trace'}
-          : span,
-      ),
-    },
-    {
-      name: 'runtime span ID matches ingress span ID',
-      change: spans => spans.map(span =>
-        span.span_id === 'runtime-turn'
-          ? {...span, span_id: 'ingress-span'}
-          : span.span_id === 'runtime-llm'
-            ? {...span, parent_span_id: 'ingress-span'}
-            : span,
-      ),
-    },
-    {
-      name: 'runtime LLM span ID matches ingress span ID',
+      name: 'runtime LLM trace differs from its Turn',
       change: spans => spans.map(span =>
         span.span_id === 'runtime-llm'
-          ? {...span, span_id: 'ingress-span'}
+          ? {...span, trace_id: 'different-runtime-trace'}
           : span,
       ),
     },
@@ -277,12 +345,10 @@ test('waits until the exact ingress and distinct root runtime Turn and LLM trace
       await assert.rejects(
         runVerification({
           config,
-          fetchImpl: async (_url, options) => {
-            id = JSON.parse(options.body).conversation_id;
-            return new Response(JSON.stringify(completionResponse(id)), {status: 200});
-          },
+          fetchImpl: completionFetch(),
           client: {
             async getAgentSpans() {
+              id = 'server-generated-conversation';
               return {data: {spans: change(correlatedSpans(id))}};
             },
           },
@@ -300,7 +366,7 @@ test('waits until the exact ingress and distinct root runtime Turn and LLM trace
 
 test('accepts absent, null, and empty root parent representations', async () => {
   for (const parentSpanId of [undefined, null, '']) {
-    let id;
+    const id = 'server-generated-conversation';
     const spansWithRoot = conversationId =>
       correlatedSpans(conversationId).map(span => {
         if (span.span_id !== 'runtime-turn') {
@@ -315,10 +381,7 @@ test('accepts absent, null, and empty root parent representations', async () => 
 
     const result = await runVerification({
       config,
-      fetchImpl: async (_url, options) => {
-        id = JSON.parse(options.body).conversation_id;
-        return new Response(JSON.stringify(completionResponse(id)), {status: 200});
-      },
+      fetchImpl: completionFetch(id),
       client: {
         async getAgentSpans() {
           return {data: {spans: spansWithRoot(id)}};
@@ -332,38 +395,37 @@ test('accepts absent, null, and empty root parent representations', async () => 
   }
 });
 
-test('selects the successful runtime attempt for the tracked response', async () => {
-  let id;
+test('selects the successful runtime attempt for the completion response', async () => {
+  const id = 'server-generated-conversation';
 
   const result = await runVerification({
     config,
-    fetchImpl: async (_url, options) => {
-      id = JSON.parse(options.body).conversation_id;
-      return new Response(JSON.stringify(completionResponse(id)), {status: 200});
-    },
+    fetchImpl: completionFetch(id),
     client: {
       async getAgentSpans() {
-        const [ingress, successfulTurn, successfulLlm] = correlatedSpans(id);
+        const successful = correlatedSpans(id);
+        const failed = successful.map(span => ({
+          ...span,
+          span_id: `failed-${span.span_id}`,
+          trace_id: 'failed-trace',
+          parent_span_id:
+            span.parent_span_id == null
+              ? span.parent_span_id
+              : `failed-${span.parent_span_id}`,
+          response_id:
+            span.span_id === 'runtime-llm'
+              ? 'different-response'
+              : span.response_id,
+          status_code: 'ERROR',
+        }));
         return {
           data: {
             spans: [
-              ingress,
-              {
-                ...successfulTurn,
-                span_id: 'failed-turn',
-                trace_id: 'failed-trace',
-                status_code: 'ERROR',
-              },
-              {
-                ...successfulLlm,
-                span_id: 'failed-llm',
-                trace_id: 'failed-trace',
-                parent_span_id: 'failed-turn',
-                response_id: 'different-response',
-                status_code: 'ERROR',
-              },
-              {...successfulTurn, status_code: 'OK'},
-              {...successfulLlm, status_code: 'UNSET'},
+              ...failed,
+              ...successful.map((span, index) => ({
+                ...span,
+                status_code: index % 2 === 0 ? 'OK' : 'UNSET',
+              })),
             ],
           },
         };
@@ -374,7 +436,7 @@ test('selects the successful runtime attempt for the tracked response', async ()
   });
 
   assert.equal(result.runtimeTurnSpanId, 'runtime-turn');
-  assert.equal(result.runtimeLlmSpanId, 'runtime-llm');
+  assert.equal(result.finalLlmSpanId, 'runtime-llm');
 });
 
 test('does not match when the only runtime attempt failed or belongs to another response', async t => {
@@ -407,14 +469,11 @@ test('does not match when the only runtime attempt failed or belongs to another 
 
   for (const {name, change} of badAttempts) {
     await t.test(name, async () => {
-      let id;
+      const id = 'server-generated-conversation';
       await assert.rejects(
         runVerification({
           config,
-          fetchImpl: async (_url, options) => {
-            id = JSON.parse(options.body).conversation_id;
-            return new Response(JSON.stringify(completionResponse(id)), {status: 200});
-          },
+          fetchImpl: completionFetch(id),
           client: {
             async getAgentSpans() {
               return {data: {spans: change(correlatedSpans(id))}};
@@ -434,20 +493,16 @@ test('does not match when the only runtime attempt failed or belongs to another 
 
 test('accepts public Weave success status representations', async () => {
   for (const statusCode of [undefined, 'UNSET', 'OK']) {
-    let id;
+    const id = 'server-generated-conversation';
     const spansWithStatus = conversationId =>
-      correlatedSpans(conversationId).map(span =>
-        span.operation_name === 'invoke_agent' || span.span_id === 'runtime-llm'
-          ? {...span, status_code: statusCode}
-          : span,
-      );
+      correlatedSpans(conversationId).map(span => ({
+        ...span,
+        status_code: statusCode,
+      }));
 
     const result = await runVerification({
       config,
-      fetchImpl: async (_url, options) => {
-        id = JSON.parse(options.body).conversation_id;
-        return new Response(JSON.stringify(completionResponse(id)), {status: 200});
-      },
+      fetchImpl: completionFetch(id),
       client: {
         async getAgentSpans() {
           return {data: {spans: spansWithStatus(id)}};
@@ -458,11 +513,11 @@ test('accepts public Weave success status representations', async () => {
     });
 
     assert.equal(result.runtimeTurnSpanId, 'runtime-turn');
-    assert.equal(result.runtimeLlmSpanId, 'runtime-llm');
+    assert.equal(result.finalLlmSpanId, 'runtime-llm');
   }
 });
 
-test('bounds a tracked completion even when fetch ignores its abort signal', {timeout: 200}, async () => {
+test('bounds a completion even when fetch ignores its abort signal', {timeout: 200}, async () => {
   let signal;
   await assert.rejects(
     runVerification({
@@ -478,7 +533,7 @@ test('bounds a tracked completion even when fetch ignores its abort signal', {ti
     }),
     error =>
       error instanceof Error &&
-      /Tracked completion request failed/.test(error.message) &&
+      /Completion request failed/.test(error.message) &&
       !/wandb-secret|runtime-secret/.test(error.message),
   );
   assert.equal(signal instanceof AbortSignal, true);
@@ -492,15 +547,12 @@ test('retries transient span-query failures until correlated spans arrive', asyn
     {response: {status: 429}},
     {statusCode: 503},
   ];
-  let id;
+  const id = 'server-generated-conversation';
   let attempts = 0;
 
   const result = await runVerification({
     config,
-    fetchImpl: async (_url, options) => {
-      id = JSON.parse(options.body).conversation_id;
-      return new Response(JSON.stringify(completionResponse(id)), {status: 200});
-    },
+    fetchImpl: completionFetch(id),
     client: {
       async getAgentSpans() {
         const error = transientErrors[attempts];
@@ -533,15 +585,12 @@ test('fails fast and safely on permanent span-query client errors', async () => 
     {response: {status: 401}, message: 'runtime-secret'},
     {statusCode: 422, message: 'sensitive response body'},
   ]) {
-    let id;
+    const id = 'server-generated-conversation';
     let attempts = 0;
     await assert.rejects(
       runVerification({
         config,
-        fetchImpl: async (_url, options) => {
-          id = JSON.parse(options.body).conversation_id;
-          return new Response(JSON.stringify(completionResponse(id)), {status: 200});
-        },
+        fetchImpl: completionFetch(id),
         client: {
           async getAgentSpans() {
             attempts += 1;
