@@ -76,10 +76,10 @@ runtime-owned agent, tool, and LLM logging, set:
 RUNTIME_DEMO=trip-planner
 ```
 
-The demo makes three real W&B Inference calls and records two deterministic
-local tools. It is intentionally fixed to a Seattle planning workflow so the
-trace is easy to inspect and reproduce; it is not a general-purpose travel
-agent. Try this prompt in the Playground:
+The demo makes three real W&B Inference calls, records two deterministic local
+lookup tools, and records two context-assembly tools. It is intentionally fixed
+to a Seattle planning workflow so the trace is easy to inspect and reproduce;
+it is not a general-purpose travel agent. Try this prompt in the Playground:
 
 ```text
 Plan a relaxed Saturday afternoon in Seattle for two friends. Include coffee,
@@ -120,7 +120,9 @@ public runtime /v1/chat/completions
        ├─ execute_tool lookup_local_options
        ├─ invoke_agent researcher
        │    ├─ execute_tool search_neighborhood_notes
+       │    ├─ execute_tool assemble_research_context
        │    └─ chat research LLM
+       ├─ execute_tool assemble_final_context
        └─ chat final synthesis LLM
 ```
 
@@ -130,9 +132,12 @@ runtime, and lets the runtime record the input, output, reasoning, tool calls,
 and other internal work at the level of detail it chooses. This sample accepts
 assistant `reasoning_content`, forwards it unchanged to the next downstream
 model request, and forwards JSON or streamed reasoning fields back to the
-caller. It deliberately removes reasoning content from recorded span inputs
-and outputs; the trace shows that LLM work occurred without retaining private
-reasoning text.
+caller. Runtime-assembled JSON is recorded as the result of explicit context
+assembly tools, then supplied to the downstream model as assistant context so
+it stays visible in the trace without appearing as a human message. The sample
+deliberately removes reasoning content from recorded span inputs and outputs;
+the trace shows that LLM work occurred without retaining private reasoning
+text.
 
 Direct calls without `X-Weave-Conversation-Id` still work, but the runtime
 generates a new conversation ID for them. That is useful for local testing; it
@@ -150,10 +155,10 @@ The verifier omits the conversation ID so the W&B server must establish it,
 then gives the completion request and subsequent span polling up to 60 seconds
 each. Run it with `RUNTIME_DEMO=trip-planner`; it succeeds only when the
 response contains conversation context without W&B span IDs and the same
-conversation contains the complete seven-span hierarchy shown above, with the
-expected parentage, trace ID, model, tools, and final response ID. It also
+conversation contains the complete nine-span hierarchy shown above, with the
+expected parentage, trace ID, model, tool results, and final response ID. It also
 rejects the old duplicate root completion span. The report contains the
-conversation URL and the seven runtime-owned span IDs, never credentials. The
+conversation URL and the nine runtime-owned span IDs, never credentials. The
 Weave SDK may also emit its normal project and retry status output.
 
 ## Troubleshooting

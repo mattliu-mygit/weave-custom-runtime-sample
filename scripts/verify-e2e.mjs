@@ -8,11 +8,66 @@ const COMPLETIONS_URL = 'https://trace.wandb.ai/completions/create';
 const POLL_INTERVAL_MS = 2_000;
 const POLL_TIMEOUT_MS = 60_000;
 const COMPLETION_TIMEOUT_MS = 60_000;
+const EXPECTED_LOCAL_OPTION_NAMES = {
+  coffee: 'Storyville Coffee at Pike Place',
+  indoorBackup: 'Seattle Art Museum',
+  dinner: 'Pioneer Square dinner',
+  transit: 'Link light rail',
+};
 
 class CompletionTimeoutError extends Error {}
 
 function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim() !== '';
+}
+
+function parseJsonObject(value) {
+  if (!isNonEmptyString(value)) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(value);
+    return (
+      parsed !== null &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed)
+        ? parsed
+        : undefined
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+function hasExpectedLocalOptions(value) {
+  return Object.entries(EXPECTED_LOCAL_OPTION_NAMES).every(
+    ([option, expectedName]) => value?.[option]?.name === expectedName,
+  );
+}
+
+function hasExpectedResearchContext(value) {
+  const context = parseJsonObject(value);
+  return (
+    isNonEmptyString(context?.proposedPlan) &&
+    hasExpectedLocalOptions(context.localOptions) &&
+    context.neighborhoodNotes?.neighborhood === 'Pioneer Square' &&
+    Array.isArray(context.neighborhoodNotes.notes) &&
+    context.neighborhoodNotes.notes.some(isNonEmptyString)
+  );
+}
+
+function hasExpectedFinalContext(value) {
+  const context = parseJsonObject(value);
+  return (
+    Array.isArray(context?.originalRequest) &&
+    context.originalRequest.some(
+      message =>
+        message?.role === 'user' && isNonEmptyString(message.content),
+    ) &&
+    isNonEmptyString(context.proposedPlan) &&
+    hasExpectedLocalOptions(context.localOptions) &&
+    isNonEmptyString(context.researcherReview)
+  );
 }
 
 function conversationUrl(projectPath, conversationId) {
@@ -100,10 +155,18 @@ function findRuntimeSpans(spans, completion, config) {
         isExpectedLlm(span) &&
         span.response_id === completion.response.id,
     );
+    const finalContextTool = spans.find(
+      span =>
+        isTurnChild(span) &&
+        span.operation_name === 'execute_tool' &&
+        span.tool_name === 'assemble_final_context' &&
+        hasExpectedFinalContext(span.tool_call_result),
+    );
     if (
       planningLlm === undefined ||
       localTool === undefined ||
       researcher === undefined ||
+      finalContextTool === undefined ||
       finalLlm === undefined
     ) {
       continue;
@@ -125,17 +188,27 @@ function findRuntimeSpans(spans, completion, config) {
     const researchLlm = spans.find(
       span => isResearcherChild(span) && isExpectedLlm(span),
     );
+    const researchContextTool = spans.find(
+      span =>
+        isResearcherChild(span) &&
+        span.operation_name === 'execute_tool' &&
+        span.tool_name === 'assemble_research_context' &&
+        hasExpectedResearchContext(span.tool_call_result),
+    );
     const matched = [
       turn,
       planningLlm,
       localTool,
       researcher,
       researchTool,
+      researchContextTool,
       researchLlm,
+      finalContextTool,
       finalLlm,
     ];
     if (
       researchTool !== undefined &&
+      researchContextTool !== undefined &&
       researchLlm !== undefined &&
       new Set(matched.map(span => span.span_id)).size === matched.length
     ) {
@@ -145,7 +218,9 @@ function findRuntimeSpans(spans, completion, config) {
         localTool,
         researcher,
         researchTool,
+        researchContextTool,
         researchLlm,
+        finalContextTool,
         finalLlm,
       };
     }
@@ -315,7 +390,9 @@ export async function runVerification({
     localToolSpanId: matched.localTool.span_id,
     researcherSpanId: matched.researcher.span_id,
     researchToolSpanId: matched.researchTool.span_id,
+    researchContextToolSpanId: matched.researchContextTool.span_id,
     researchLlmSpanId: matched.researchLlm.span_id,
+    finalContextToolSpanId: matched.finalContextTool.span_id,
     finalLlmSpanId: matched.finalLlm.span_id,
   };
   log(`Conversation verified: ${result.conversationUrl}`);
@@ -324,7 +401,9 @@ export async function runVerification({
   log(`Local tool span: ${result.localToolSpanId}`);
   log(`Researcher span: ${result.researcherSpanId}`);
   log(`Research tool span: ${result.researchToolSpanId}`);
+  log(`Research context tool span: ${result.researchContextToolSpanId}`);
   log(`Research LLM span: ${result.researchLlmSpanId}`);
+  log(`Final context tool span: ${result.finalContextToolSpanId}`);
   log(`Final LLM span: ${result.finalLlmSpanId}`);
   return result;
 }

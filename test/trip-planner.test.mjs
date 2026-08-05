@@ -124,6 +124,8 @@ test('records one natural trip-planning hierarchy under the propagated conversat
   assert.equal(result.model, config.runtimeId);
   assert.equal(result.choices[0].message.content.includes('Storyville Coffee'), true);
   assert.equal(inferenceRequests.length, 3);
+  assert.equal(inferenceRequests[1].messages.at(-1).role, 'assistant');
+  assert.equal(inferenceRequests[2].messages.at(-1).role, 'assistant');
 
   const starts = recording.events.filter(event => event.event === 'start');
   assert.deepEqual(
@@ -135,19 +137,34 @@ test('records one natural trip-planning hierarchy under the propagated conversat
       {type: 'tool', name: 'lookup_local_options'},
       {type: 'subagent', name: 'researcher'},
       {type: 'tool', name: 'search_neighborhood_notes'},
+      {type: 'tool', name: 'assemble_research_context'},
       {type: 'llm', name: undefined},
+      {type: 'tool', name: 'assemble_final_context'},
       {type: 'llm', name: undefined},
     ],
   );
 
-  const [conversation, turn, planningLlm, localTool, researcher, researchTool, researchLlm, finalLlm] = starts;
+  const [
+    conversation,
+    turn,
+    planningLlm,
+    localTool,
+    researcher,
+    researchTool,
+    researchContextTool,
+    researchLlm,
+    finalContextTool,
+    finalLlm,
+  ] = starts;
   assert.equal(conversation.options.conversationId, 'conversation-natural');
   assert.equal(turn.parentId, conversation.id);
   assert.equal(planningLlm.parentId, turn.id);
   assert.equal(localTool.parentId, turn.id);
   assert.equal(researcher.parentId, turn.id);
   assert.equal(researchTool.parentId, researcher.id);
+  assert.equal(researchContextTool.parentId, researcher.id);
   assert.equal(researchLlm.parentId, researcher.id);
+  assert.equal(finalContextTool.parentId, turn.id);
   assert.equal(finalLlm.parentId, turn.id);
 
   const toolEnds = recording.events.filter(
@@ -155,6 +172,10 @@ test('records one natural trip-planning hierarchy under the propagated conversat
   );
   assert.match(toolEnds[0].result, /Seattle Art Museum/);
   assert.match(toolEnds[1].result, /Pioneer Square/);
+  assert.match(toolEnds[2].result, /proposedPlan/);
+  assert.match(toolEnds[2].result, /neighborhoodNotes/);
+  assert.match(toolEnds[3].result, /originalRequest/);
+  assert.match(toolEnds[3].result, /researcherReview/);
   assert.equal(recording.flushes, 1);
 });
 
@@ -291,7 +312,7 @@ test('closes the partial hierarchy and flushes once when research inference fail
     recording.events
       .filter(event => event.event === 'end')
       .map(event => event.type),
-    ['llm', 'tool', 'tool', 'llm', 'subagent', 'turn', 'conversation'],
+    ['llm', 'tool', 'tool', 'tool', 'llm', 'subagent', 'turn', 'conversation'],
   );
   assert.equal(recording.flushes, 1);
 });

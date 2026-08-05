@@ -71,6 +71,16 @@ function correlatedSpans(conversationId) {
     },
     {
       conversation_id: conversationId,
+      span_id: 'research-context-tool',
+      trace_id: 'runtime-trace',
+      parent_span_id: 'researcher',
+      operation_name: 'execute_tool',
+      tool_name: 'assemble_research_context',
+      tool_call_result:
+        '{"proposedPlan":"Draft","localOptions":{"coffee":{"name":"Storyville Coffee at Pike Place"},"indoorBackup":{"name":"Seattle Art Museum"},"dinner":{"name":"Pioneer Square dinner"},"transit":{"name":"Link light rail"}},"neighborhoodNotes":{"neighborhood":"Pioneer Square","notes":["Walkable"]}}',
+    },
+    {
+      conversation_id: conversationId,
       span_id: 'research-llm',
       trace_id: 'runtime-trace',
       parent_span_id: 'researcher',
@@ -78,6 +88,16 @@ function correlatedSpans(conversationId) {
       provider_name: 'wandb-inference',
       request_model: 'provider/downstream-model',
       response_id: 'research-response',
+    },
+    {
+      conversation_id: conversationId,
+      span_id: 'final-context-tool',
+      trace_id: 'runtime-trace',
+      parent_span_id: 'runtime-turn',
+      operation_name: 'execute_tool',
+      tool_name: 'assemble_final_context',
+      tool_call_result:
+        '{"originalRequest":[{"role":"user","content":"Plan an afternoon"}],"proposedPlan":"Draft","localOptions":{"coffee":{"name":"Storyville Coffee at Pike Place"},"indoorBackup":{"name":"Seattle Art Museum"},"dinner":{"name":"Pioneer Square dinner"},"transit":{"name":"Link light rail"}},"researcherReview":"Review"}',
     },
     {
       conversation_id: conversationId,
@@ -187,7 +207,9 @@ test('verifies server-generated context and only the runtime-owned trace', async
     localToolSpanId: 'local-tool',
     researcherSpanId: 'researcher',
     researchToolSpanId: 'research-tool',
+    researchContextToolSpanId: 'research-context-tool',
     researchLlmSpanId: 'research-llm',
+    finalContextToolSpanId: 'final-context-tool',
     finalLlmSpanId: 'runtime-llm',
   });
   assert.deepEqual(lines, [
@@ -197,7 +219,9 @@ test('verifies server-generated context and only the runtime-owned trace', async
     'Local tool span: local-tool',
     'Researcher span: researcher',
     'Research tool span: research-tool',
+    'Research context tool span: research-context-tool',
     'Research LLM span: research-llm',
+    'Final context tool span: final-context-tool',
     'Final LLM span: runtime-llm',
   ]);
   assert.doesNotMatch(
@@ -264,8 +288,76 @@ test('waits until the complete runtime-owned trip-planner hierarchy appears', as
       change: spans => spans.filter(span => span.span_id !== 'research-tool'),
     },
     {
+      name: 'missing research context tool',
+      change: spans =>
+        spans.filter(span => span.span_id !== 'research-context-tool'),
+    },
+    {
+      name: 'incomplete research context tool result',
+      change: spans =>
+        spans.map(span =>
+          span.span_id === 'research-context-tool'
+            ? {...span, tool_call_result: '{"proposedPlan":"Draft"}'}
+            : span,
+        ),
+    },
+    {
+      name: 'mismatched research context tool result',
+      change: spans =>
+        spans.map(span =>
+          span.span_id === 'research-context-tool'
+            ? {
+                ...span,
+                tool_call_result:
+                  '{"proposedPlan":"Draft","localOptions":{"coffee":{"name":"Storyville Coffee at Pike Place"},"indoorBackup":{"name":"Seattle Art Museum"},"dinner":{"name":"Pioneer Square dinner"},"transit":{"name":"Link light rail"}},"neighborhoodNotes":{"neighborhood":"Capitol Hill","notes":["Walkable"]}}',
+              }
+            : span,
+        ),
+    },
+    {
+      name: 'mismatched deterministic local options',
+      change: spans =>
+        spans.map(span =>
+          span.span_id === 'research-context-tool'
+            ? {
+                ...span,
+                tool_call_result: span.tool_call_result.replace(
+                  'Storyville Coffee at Pike Place',
+                  'Unrelated coffee shop',
+                ),
+              }
+            : span,
+        ),
+    },
+    {
       name: 'missing research LLM',
       change: spans => spans.filter(span => span.span_id !== 'research-llm'),
+    },
+    {
+      name: 'missing final context tool',
+      change: spans => spans.filter(span => span.span_id !== 'final-context-tool'),
+    },
+    {
+      name: 'invalid final context tool result',
+      change: spans =>
+        spans.map(span =>
+          span.span_id === 'final-context-tool'
+            ? {...span, tool_call_result: 'not-json'}
+            : span,
+        ),
+    },
+    {
+      name: 'empty final context tool result',
+      change: spans =>
+        spans.map(span =>
+          span.span_id === 'final-context-tool'
+            ? {
+                ...span,
+                tool_call_result:
+                  '{"originalRequest":[],"proposedPlan":"","localOptions":{},"researcherReview":""}',
+              }
+            : span,
+        ),
     },
     {
       name: 'unexpected W&B ingress span',

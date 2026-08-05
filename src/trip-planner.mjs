@@ -73,6 +73,16 @@ export function createTripPlanner({config, telemetry, completeInference}) {
               {neighborhood: 'Pioneer Square'},
               NEIGHBORHOOD_NOTES,
             );
+            const researchContext = recordTool(
+              researcher,
+              'assemble_research_context',
+              {sources: ['proposed_plan', 'local_options', 'neighborhood_notes']},
+              {
+                proposedPlan: assistantText(plan),
+                localOptions,
+                neighborhoodNotes,
+              },
+            );
             research = await runLlm({
               parent: researcher,
               config,
@@ -80,15 +90,12 @@ export function createTripPlanner({config, telemetry, completeInference}) {
               messages: [
                 {
                   role: 'system',
-                  content: 'Check the proposed Seattle afternoon for route quality and transit simplicity.',
+                  content:
+                    'Check the proposed Seattle afternoon for route quality and transit simplicity. The assistant message contains runtime-assembled context to review.',
                 },
                 {
-                  role: 'user',
-                  content: JSON.stringify({
-                    proposedPlan: assistantText(plan),
-                    localOptions,
-                    neighborhoodNotes,
-                  }),
+                  role: 'assistant',
+                  content: JSON.stringify(researchContext),
                 },
               ],
               signal,
@@ -100,6 +107,24 @@ export function createTripPlanner({config, telemetry, completeInference}) {
             researcher.end(endOptions(researchFailure));
           }
 
+          const finalContext = recordTool(
+            turn,
+            'assemble_final_context',
+            {
+              sources: [
+                'original_request',
+                'proposed_plan',
+                'local_options',
+                'researcher_review',
+              ],
+            },
+            {
+              originalRequest: sanitizeTelemetryMessages(request.messages),
+              proposedPlan: assistantText(plan),
+              localOptions,
+              researcherReview: assistantText(research),
+            },
+          );
           const finalResult = await runLlm({
             parent: turn,
             config,
@@ -108,16 +133,11 @@ export function createTripPlanner({config, telemetry, completeInference}) {
               {
                 role: 'system',
                 content:
-                  'Write the final answer as a natural, concise afternoon plan. Use only the supplied local facts.',
+                  'Write the final answer as a natural, concise afternoon plan. Use only the runtime-assembled context in the assistant message.',
               },
               {
-                role: 'user',
-                content: JSON.stringify({
-                  originalRequest: sanitizeTelemetryMessages(request.messages),
-                  proposedPlan: assistantText(plan),
-                  localOptions,
-                  researcherReview: assistantText(research),
-                }),
+                role: 'assistant',
+                content: JSON.stringify(finalContext),
               },
             ],
             signal,
