@@ -54,7 +54,7 @@ export function createRuntime({config, telemetry, fetchImpl = globalThis.fetch})
             const response = await fetchDownstream({
               config,
               fetchImpl,
-              request: {model: config.runtimeId, messages},
+              request: {model: config.runtimeId, messages, max_tokens: 512},
               signal,
               stream: false,
             });

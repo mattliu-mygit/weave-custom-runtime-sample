@@ -293,12 +293,12 @@ test('trip-planner mode runs the natural workflow while default mode stays pass-
       choices: [{message: {role: 'assistant', content: 'Natural final answer.'}, finish_reason: 'stop'}],
     }),
   ];
-  let demoFetches = 0;
+  const demoRequests = [];
   const demoRuntime = createRuntime({
     config: {...config, demoMode: 'trip-planner'},
     telemetry: createDemoTelemetry(),
-    fetchImpl: async () => {
-      demoFetches += 1;
+    fetchImpl: async (_url, options) => {
+      demoRequests.push(JSON.parse(options.body));
       return responses.shift();
     },
   });
@@ -307,7 +307,8 @@ test('trip-planner mode runs the natural workflow while default mode stays pass-
     conversationId: 'conversation-demo',
   });
 
-  assert.equal(demoFetches, 3);
+  assert.equal(demoRequests.length, 3);
+  assert.ok(demoRequests.every(demoRequest => demoRequest.max_tokens === 512));
   assert.equal(demoResult.id, 'final');
   assert.equal(demoResult.model, config.runtimeId);
 

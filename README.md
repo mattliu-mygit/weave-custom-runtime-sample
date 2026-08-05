@@ -108,7 +108,8 @@ the static `X-Runtime-Auth`; the W&B server supplies
 
 ## Runtime-owned logging
 
-W&B manages the conversation ID, while the Custom Runtime owns the trace:
+The Playground client manages the conversation ID, while the Custom Runtime
+owns the trace:
 
 ```text
 W&B /completions/create
@@ -127,9 +128,11 @@ public runtime /v1/chat/completions
 ```
 
 W&B does not create a duplicate completion span for a Custom Runtime request.
-It establishes and returns the conversation ID, propagates that ID to the
-runtime, and lets the runtime record the input, output, reasoning, tool calls,
-and other internal work at the level of detail it chooses. This sample accepts
+The Playground client selects the ID before the first request and reuses it
+across later turns and runtime switches. The trace server forwards that ID to
+the runtime; raw API callers that omit it receive a server-generated fallback.
+The runtime records the input, output, reasoning, tool calls, and other internal
+work at the level of detail it chooses. This sample accepts
 assistant `reasoning_content`, forwards it unchanged to the next downstream
 model request, and forwards JSON or streamed reasoning fields back to the
 caller. Runtime-assembled JSON is recorded as the result of explicit context
@@ -151,9 +154,10 @@ After registration and deployment:
 npm run verify:e2e
 ```
 
-The verifier omits the conversation ID so the W&B server must establish it,
-then gives the completion request and subsequent span polling up to 60 seconds
-each. Run it with `RUNTIME_DEMO=trip-planner`; it succeeds only when the
+The verifier intentionally omits the conversation ID to exercise the raw API
+fallback rather than the normal Playground-client path, then gives the
+completion request and subsequent span polling up to 60 seconds each. Run it
+with `RUNTIME_DEMO=trip-planner`; it succeeds only when the
 response contains conversation context without W&B span IDs and the same
 conversation contains the complete nine-span hierarchy shown above, with the
 expected parentage, trace ID, model, tool results, and final response ID. It also
